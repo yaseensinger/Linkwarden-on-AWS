@@ -17,6 +17,10 @@ WORKDIR /app
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN /app/node_modules/.bin/playwright install --with-deps chromium-headless-shell
+
 COPY --from=builder /app/apps/worker ./apps/worker
 
 COPY --from=builder /app/packages/filesystem ./packages/filesystem
@@ -26,4 +30,4 @@ COPY --from=builder /app/packages/types ./packages/types
 
 WORKDIR /app/apps/worker
 
-CMD ["../../node_modules/.bin/tsx", "index.ts"]git 
+CMD ["../../node_modules/.bin/tsx", "index.ts"]
