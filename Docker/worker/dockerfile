@@ -17,9 +17,9 @@ COPY package.json yarn.lock .yarnrc.yml ./
 COPY apps/web/package.json ./apps/web/
 COPY apps/worker/package.json ./apps/worker/
 COPY packages/filesystem/package.json ./packages/filesystem/
-COPY packages/libsma/package.json ./packages/prisma/
-COPY packages/typ/package.json ./packages/lib/
-COPY packages/pries/package.json ./packages/types/
+COPY packages/lib/package.json ./packages/lib/
+COPY packages/prisma/package.json ./packages/prisma/
+COPY packages/types/package.json ./packages/types/
 
 RUN --mount=type=cache,target=/root/.yarn/berry/cache,sharing=locked \
     yarn workspaces focus --production @linkwarden/worker
