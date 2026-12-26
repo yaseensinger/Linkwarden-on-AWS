@@ -1,0 +1,52 @@
+services:
+  database:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-linkwarden}
+      POSTGRES_USER: ${POSTGRES_USER:-linkwarden}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project .env file}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linkwarden} -d ${POSTGRES_DB:-linkwarden}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ./app
+      dockerfile: ../Docker/app/dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-linkwarden}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-linkwarden}
+      AUTH_URL: http://localhost:3000
+      STORAGE_FOLDER: /data/data
+    ports:
+      - "3000:3000"
+    volumes:
+      - linkwarden_data:/data/data
+    depends_on:
+      database:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./app
+      dockerfile: ../Docker/worker/dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-linkwarden}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-linkwarden}
+      STORAGE_FOLDER: /data/data
+    volumes:
+      - linkwarden_data:/data/data
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  linkwarden_data:
