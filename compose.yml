@@ -15,6 +15,7 @@ services:
       retries: 10
 
   web:
+    image: linkwarden-web:local
     build:
       context: ./app
       dockerfile: ../Docker/app/dockerfile
@@ -28,6 +29,24 @@ services:
       - "3000:3000"
     volumes:
       - linkwarden_data:/data/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    image: linkwarden-web:local
+    restart: "no"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-linkwarden}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-linkwarden}
+    working_dir: /app/apps/web
+    command:
+      [
+        "../../node_modules/.bin/prisma",
+        "migrate",
+        "deploy",
+        "--schema=../../packages/prisma/schema.prisma",
+      ]
     depends_on:
       database:
         condition: service_healthy
@@ -44,8 +63,8 @@ services:
     volumes:
       - linkwarden_data:/data/data
     depends_on:
-      database:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:
