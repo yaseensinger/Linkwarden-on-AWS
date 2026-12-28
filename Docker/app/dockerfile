@@ -3,6 +3,11 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     PRISMA_HIDE_UPDATE_MESSAGE=1
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN corepack enable
 
 # Copy manifests first so source edits don't invalidate dependency installation.
@@ -32,6 +37,10 @@ FROM node:22.23.4-bookworm-slim AS production
 ENV NODE_ENV=production \
     PRISMA_HIDE_UPDATE_MESSAGE=1
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/apps/web ./apps/web
