@@ -38,7 +38,9 @@ resource "aws_iam_role_policy" "ecs_execution_secrets" {
       {
         Effect = "Allow"
         Action = [
-          "secretsmanager:GetSecretValue"
+          "secretsmanager:GetSecretValue",
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientRead"
         ]
         Resource = var.database_url_secret_arn
       }
@@ -48,10 +50,10 @@ resource "aws_iam_role_policy" "ecs_execution_secrets" {
 
 
 #task role
-resource "aws_iam_role" "app_task_role" {
-  name = "${var.project_name}-api-task-role"
+resource "aws_iam_role" "web_task_role" {
+  name = "${var.project_name}-web-task-role"
 
-  assume_role_policy = jsonencode({
+  assume_role_policy = jsonencode({   
     Version = "2012-10-17"
     Statement = [
       {
@@ -65,7 +67,7 @@ resource "aws_iam_role" "app_task_role" {
   })
 
   tags = {
-    Name = "${var.project_name}-app-task-role"
+    Name = "${var.project_name}-web-task-role"
   }
 }
 
@@ -86,7 +88,9 @@ resource "aws_iam_role" "worker_task_role" {
   })
 }
 
-# inline worker role  
+
+
+
 resource "aws_iam_role_policy" "worker_task_policy" {
   name = "${var.project_name}-worker-task-policy"
   role = aws_iam_role.worker_task_role.id
@@ -97,8 +101,35 @@ resource "aws_iam_role_policy" "worker_task_policy" {
       {
         Effect = "Allow"
         Action = [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "secretsmanager:GetSecretValue",
           
+
         ]
+      }
+    ]
+  })
+}
+
+
+resource "aws_iam_role_policy" "web_task_policy" {
+  name = "${var.project_name}-web-task-policy"
+  role = aws_iam_role.web_task_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "secretsmanager:GetSecretValue",
+         
+
+        ]
+
       }
     ]
   })
