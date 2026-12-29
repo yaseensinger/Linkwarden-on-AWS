@@ -53,7 +53,7 @@ resource "aws_iam_role_policy" "ecs_execution_secrets" {
 resource "aws_iam_role" "web_task_role" {
   name = "${var.project_name}-web-task-role"
 
-  assume_role_policy = jsonencode({   
+  assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -104,7 +104,7 @@ resource "aws_iam_role_policy" "worker_task_policy" {
           "s3:GetObject",
           "s3:ListBucket",
           "secretsmanager:GetSecretValue",
-          
+
 
         ]
       }
@@ -126,7 +126,7 @@ resource "aws_iam_role_policy" "web_task_policy" {
           "s3:GetObject",
           "s3:ListBucket",
           "secretsmanager:GetSecretValue",
-         
+
 
         ]
 
