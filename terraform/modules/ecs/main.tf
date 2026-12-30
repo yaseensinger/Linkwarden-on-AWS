@@ -20,9 +20,10 @@ resource "aws_ecs_task_definition" "web" {
       hostPort      = var.web_port
       protocol      = "tcp"
     }]
-    environment = [{
-      name  = "SQS_QUEUE_URL"
-      value =
+    environment = [
+      { name = "SPACES_BUCKET_NAME", value = var.s3_bucket_name },
+      { name = "SPACES_REGION", value = var.aws_region }
+    ]
 
     secrets = [{
       name      = "DATABASE_URL"
@@ -45,10 +46,10 @@ resource "aws_ecs_task_definition" "worker" {
     name      = "worker"
     image     = var.worker_image
     essential = true
-    environment = [{
-      name  = "SQS_QUEUE_URL"
-      value = var.sqs_queue_url
-    }]
+    environment = [
+      { name = "SPACES_BUCKET_NAME", value = var.s3_bucket_name },
+      { name = "SPACES_REGION", value = var.aws_region }
+    ]
     secrets = [{
       name      = "DATABASE_URL"
       valueFrom = var.database_url_secret_arn

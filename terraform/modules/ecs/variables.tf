@@ -2,6 +2,26 @@ variable "project_name" {
 
 }
 
+variable "s3_bucket_name" {
+  type = string
+}
+
+variable "aws_region" {
+  type = string
+}
+
+variable "database_url_secret_arn" {
+  type = string
+}
+
+variable "web_security_group_id" {
+  type = string
+}
+
+variable "web_target_group_arn" {
+  type = string
+}
+
 variable "ecs_execution_role_arn" {
 
 }
