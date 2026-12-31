@@ -11,15 +11,15 @@ resource "aws_alb" "main" {
   }
 }
 
-resource "aws_lb_target_group" "api" {
-  name        = "${var.project_name}-api-tg"
+resource "aws_lb_target_group" "web" {
+  name        = "${var.project_name}-web-tg"
   port        = var.web_port
   protocol    = "HTTP"
   vpc_id      = var.vpc_id
   target_type = "ip"
 
   health_check {
-    path                = "api/health"
+    path                = "/api/health"
     interval            = 30
     timeout             = 5
     healthy_threshold   = 2
@@ -27,6 +27,34 @@ resource "aws_lb_target_group" "api" {
     matcher             = "200"
   }
   tags = {
-    Name = "${var.project_name}-api-tg"
+    Name = "${var.project_name}-web-tg"
   }
 }
+
+resource "aws_alb_listener" "https" {
+  load_balancer_arn = aws_alb.main.arn
+  port              = 443
+  protocol          = "HTTPS"
+  certificate_arn   = var.certificate_arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+}
+
+resource "aws_alb_listener" "http" {
+  load_balancer_arn = aws_alb.main.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}
+  

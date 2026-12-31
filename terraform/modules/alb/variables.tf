@@ -24,5 +24,6 @@ variable "certificate_arn" {
 }
 
 variable "web_port" {
-  
+  description = "Port exposed by the web ECS container"
+  type        = number
 }
