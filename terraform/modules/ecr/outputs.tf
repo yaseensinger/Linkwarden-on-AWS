@@ -1,6 +1,6 @@
 output "app_repository_url" {
-  description = "ECR repository URL for the API"
-  value       = aws_ecr_repository.api.repository_url
+  description = "ECR repository URL for the web application"
+  value       = aws_ecr_repository.app.repository_url
 }
 
 output "worker_repository_url" {
