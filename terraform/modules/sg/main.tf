@@ -42,6 +42,18 @@ resource "aws_security_group" "web-sg" {
   }
 }
 
+resource "aws_security_group" "worker-sg" {
+  name        = "${var.project_name}-worker-sg"
+  description = "Security group for the Linkwarden worker ECS tasks"
+  vpc_id      = var.vpc_id
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
 
 resource "aws_security_group" "database-sg" {
   name        = "${var.project_name}-database-sg"
