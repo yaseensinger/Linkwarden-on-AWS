@@ -1,9 +1,7 @@
 
-output "app_task_role_arn" {
-
-  description = "ARN of the API task role"
-  value       = aws_iam_role.api_task_role.arn
-
+output "web_task_role_arn" {
+  description = "ARN of the web task role"
+  value       = aws_iam_role.web_task_role.arn
 }
 
 output "worker_task_role_arn" {
