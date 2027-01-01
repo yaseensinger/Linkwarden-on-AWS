@@ -1,0 +1,292 @@
+name: CD
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build and push immutable images
+    if: >-
+      ${{
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'
+      }}
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image_tag: ${{ github.event.workflow_run.head_sha }}
+    env:
+      AWS_REGION: eu-west-2
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push web image to dev and prod ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          file: ./Docker/app/dockerfile
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/linkwarden-dev-api:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/linkwarden-prod-api:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Build and push worker image to dev and prod ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          file: ./Docker/worker/dockerfile
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/linkwarden-dev-worker:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/linkwarden-prod-worker:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
+
+  deploy-dev:
+    name: Deploy dev
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: eu-west-2
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+      CERTIFICATE_ARN: ${{ vars.DEV_CERTIFICATE_ARN }}
+      AUTH_SECRET_ARN: ${{ vars.DEV_AUTH_SECRET_ARN }}
+      BASE_URL: ${{ vars.DEV_BASE_URL }}
+    outputs:
+      alb_dns_name: ${{ steps.terraform-output.outputs.alb_dns_name }}
+    steps:
+      - name: Check out the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          if [[ -z "${CERTIFICATE_ARN}" ]]; then
+            echo "::error::Set the DEV_CERTIFICATE_ARN Actions variable to an ACM certificate ARN in ${AWS_REGION}."
+            exit 1
+          fi
+          if [[ -z "${AUTH_SECRET_ARN}" ]]; then
+            echo "::error::Set DEV_AUTH_SECRET_ARN to the ARN of the dev AUTH_SECRET in Secrets Manager."
+            exit 1
+          fi
+          if [[ "${BASE_URL}" != https://* ]]; then
+            echo "::error::Set DEV_BASE_URL to the HTTPS URL routed to the dev ALB."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Initialize dev backend
+        working-directory: terraform
+        run: |
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          terraform init -input=false \
+            -backend-config="bucket=url-shortener-terraform-state-dev-${account_id}" \
+            -backend-config="key=linkwarden/dev/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      - name: Plan dev deployment
+        working-directory: terraform
+        run: >-
+          terraform plan -input=false
+          -var-file=environments/dev/terraform.tfvars
+          -var="image_tag=${IMAGE_TAG}"
+          -var="certificate_arn=${CERTIFICATE_ARN}"
+          -var="auth_secret_arn=${AUTH_SECRET_ARN}"
+          -var="auth_url=${BASE_URL}"
+          -out=tfplan
+
+      - name: Apply dev deployment
+        working-directory: terraform
+        run: terraform apply -input=false tfplan
+
+      - name: Read dev ALB address
+        id: terraform-output
+        working-directory: terraform
+        run: echo "alb_dns_name=$(terraform output -raw alb_dns_name)" >> "$GITHUB_OUTPUT"
+
+  smoke-test-dev:
+    name: Smoke test dev
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    env:
+      ALB_DNS_NAME: ${{ needs.deploy-dev.outputs.alb_dns_name }}
+      BASE_URL: ${{ vars.DEV_BASE_URL }}
+    steps:
+      - name: Check dev web health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking ${BASE_URL} (ALB: ${ALB_DNS_NAME})"
+          base_url="${BASE_URL%/}"
+          ready=false
+
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error "${base_url}/api/health" \
+              | jq -e '.status == "ok"' >/dev/null; then
+              ready=true
+              break
+            fi
+            echo "Dev web is not healthy yet (attempt ${attempt}/20); retrying in 15 seconds."
+            sleep 15
+          done
+
+          if [[ "$ready" != true ]]; then
+            echo "Dev web smoke check did not become healthy."
+            exit 1
+          fi
+
+  deploy-prod:
+    name: Deploy prod after dev smoke checks
+    needs: [build-and-push, smoke-test-dev]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: eu-west-2
+      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+      CERTIFICATE_ARN: ${{ vars.PROD_CERTIFICATE_ARN }}
+      AUTH_SECRET_ARN: ${{ vars.PROD_AUTH_SECRET_ARN }}
+      BASE_URL: ${{ vars.PROD_BASE_URL }}
+    outputs:
+      alb_dns_name: ${{ steps.terraform-output.outputs.alb_dns_name }}
+    steps:
+      - name: Check out the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          if [[ -z "${CERTIFICATE_ARN}" ]]; then
+            echo "::error::Set the PROD_CERTIFICATE_ARN Actions variable to an ACM certificate ARN in ${AWS_REGION}."
+            exit 1
+          fi
+          if [[ -z "${AUTH_SECRET_ARN}" ]]; then
+            echo "::error::Set PROD_AUTH_SECRET_ARN to the ARN of the prod AUTH_SECRET in Secrets Manager."
+            exit 1
+          fi
+          if [[ "${BASE_URL}" != https://* ]]; then
+            echo "::error::Set PROD_BASE_URL to the HTTPS URL routed to the prod ALB."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Initialize prod backend
+        working-directory: terraform
+        run: |
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          terraform init -input=false \
+            -backend-config="bucket=url-shortener-terraform-state-prod-${account_id}" \
+            -backend-config="key=linkwarden/prod/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      - name: Plan prod deployment
+        working-directory: terraform
+        run: >-
+          terraform plan -input=false
+          -var-file=environments/prod/terraform.tfvars
+          -var="image_tag=${IMAGE_TAG}"
+          -var="certificate_arn=${CERTIFICATE_ARN}"
+          -var="auth_secret_arn=${AUTH_SECRET_ARN}"
+          -var="auth_url=${BASE_URL}"
+          -out=tfplan
+
+      - name: Apply prod deployment
+        working-directory: terraform
+        run: terraform apply -input=false tfplan
+
+      - name: Read prod ALB address
+        id: terraform-output
+        working-directory: terraform
+        run: echo "alb_dns_name=$(terraform output -raw alb_dns_name)" >> "$GITHUB_OUTPUT"
+
+  smoke-test-prod:
+    name: Verify prod deployment
+    needs: deploy-prod
+    runs-on: ubuntu-latest
+    env:
+      ALB_DNS_NAME: ${{ needs.deploy-prod.outputs.alb_dns_name }}
+      BASE_URL: ${{ vars.PROD_BASE_URL }}
+    steps:
+      - name: Check prod web health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking ${BASE_URL} (ALB: ${ALB_DNS_NAME})"
+          base_url="${BASE_URL%/}"
+          ready=false
+
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error "${base_url}/api/health" \
+              | jq -e '.status == "ok"' >/dev/null; then
+              ready=true
+              break
+            fi
+            echo "Prod web is not healthy yet (attempt ${attempt}/20); retrying in 15 seconds."
+            sleep 15
+          done
+
+          if [[ "$ready" != true ]]; then
+            echo "Prod web smoke check did not become healthy."
+            exit 1
+          fi
