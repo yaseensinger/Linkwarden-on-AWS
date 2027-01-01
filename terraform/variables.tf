@@ -30,7 +30,31 @@ variable "web_port" {
 variable "certificate_arn" {
   description = "ACM certificate ARN for the public HTTPS listener"
   type        = string
-  default     = ""
+
+  validation {
+    condition     = length(trimspace(var.certificate_arn)) > 0
+    error_message = "A non-empty ACM certificate ARN is required for the HTTPS listener."
+  }
+}
+
+variable "auth_secret_arn" {
+  description = "ARN of the Secrets Manager secret containing AUTH_SECRET"
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.auth_secret_arn)) > 0
+    error_message = "A Secrets Manager ARN for AUTH_SECRET is required."
+  }
+}
+
+variable "auth_url" {
+  description = "Public HTTPS URL used by the application for authentication callbacks"
+  type        = string
+
+  validation {
+    condition     = startswith(var.auth_url, "https://")
+    error_message = "auth_url must be an HTTPS URL."
+  }
 }
 
 variable "aws_region" {
